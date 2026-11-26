@@ -7,12 +7,13 @@ const euro=value=>new Intl.NumberFormat('en-IE',{style:'currency',currency:'EUR'
 function boot(){
  const core=window.OrionCore;if(!core)return;
  const data=core.getData();let migrated=false;
- if(!data.schemaVersion||data.schemaVersion<2){data.schemaVersion=2;migrated=true}
+ if(!data.schemaVersion||data.schemaVersion<3){data.schemaVersion=3;migrated=true}
  if(!data.gym){data.gym={sessions:[]};migrated=true}
  if(!data.shopping){data.shopping={items:[]};migrated=true}
  if(!data.tasks){data.tasks={items:[]};migrated=true}
  if(!data.extraExpensePlans){data.extraExpensePlans=[];migrated=true}
  if(!data.preferences){data.preferences={theme:'light',widgets:{finance:true,gym:true,shopping:true,tasks:true}};migrated=true}
+ data.cycles.forEach(c=>{if(!c.reconciliation){c.reconciliation={actualBalance:null,asOf:''};migrated=true}});
  data.cycles.forEach(c=>c.categories.forEach(category=>{
   if(category.kind!=='flex')return;
   const name=category.name.toLowerCase();
@@ -20,7 +21,7 @@ function boot(){
   migrated=true;
  }));
  if(migrated)core.save();
- setupTheme(data,core);setupExtraExpense(data,core);setupGym(data,core);setupShopping(data,core);setupTasks(data,core);setupReports(data,core);
+ setupTheme(data,core);setupExtraExpense(data,core);setupCashReconciliation(data,core);setupCombinedSavings(data,core);setupGym(data,core);setupShopping(data,core);setupTasks(data,core);setupReports(data,core);
  const originalRender=core.render;core.render=()=>{originalRender();renderAll(data,core)};
  renderAll(data,core);
 }
@@ -36,12 +37,31 @@ function setupTheme(data,core){
  const button=document.createElement('button');button.className='secondary small theme-button';button.textContent=data.preferences.theme==='dark'?'Light mode':'Dark mode';
  $('logoutButton').before(button);button.onclick=()=>{data.preferences.theme=data.preferences.theme==='dark'?'light':'dark';document.body.classList.toggle('dark',data.preferences.theme==='dark');button.textContent=data.preferences.theme==='dark'?'Light mode':'Dark mode';core.save()};
 }
+function setupCashReconciliation(data,core){
+ const panel=document.createElement('div');panel.id='cashReconciliation';panel.className='panel reconciliation-panel';
+ const layout=$('dashboard').querySelector('.layout');$('dashboard').insertBefore(panel,layout);
+ panel.addEventListener('submit',e=>{e.preventDefault();const c=core.cycle(),value=$('actualCurrentBalance').value;if(value==='')return;c.reconciliation={actualBalance:Number(value),asOf:$('actualBalanceDate').value||today()};core.save();core.render()});
+ panel.addEventListener('click',e=>{if(e.target.id!=='clearActualBalance')return;const c=core.cycle();c.reconciliation={actualBalance:null,asOf:''};core.save();core.render()});
+}
+function setupCombinedSavings(data,core){
+ const update=()=>{const combined=$('savingAction').value==='withdraw_spend';$('withdrawSpendFields').classList.toggle('hide',!combined);$('withdrawSpendDate').required=combined;$('withdrawSpendCategory').required=combined;$('saveSavingsMovement').textContent=combined?'Record withdrawal and expense':'Record savings movement';$('savingActionHelp').textContent=combined?'Creates two linked records: money leaves savings and the purchase is recorded as an expense.':'Transfers change account balances but are not expenses.';if(combined&&!$('withdrawSpendDate').value)$('withdrawSpendDate').value=today()};
+ $('savingAction').onchange=update;
+ $('savingsForm').onsubmit=e=>{e.preventDefault();const c=core.cycle(),amount=Number($('savingAmount').value),action=$('savingAction').value,note=$('savingNote').value.trim();if(!(amount>0))return;if(action==='withdraw_spend'){const date=$('withdrawSpendDate').value,category=$('withdrawSpendCategory').value;if(!date||!category)return;const pairId=core.uid();c.transactions.push({id:core.uid(),pairId,date,amount,type:'withdrawal',category:'Savings',note:note||'Savings used for purchase'},{id:core.uid(),pairId,date,amount,type:'expense',category,note:note||'Purchase funded from savings',budgetMethod:'regular',coverageDays:0})}else c.transactions.push({id:core.uid(),date:today(),amount,type:action,category:'Savings',note});core.save();e.target.reset();$('savingAction').value='saving';core.render()};
+ document.addEventListener('click',e=>{const button=e.target.closest('[data-delete],[data-edit]');if(!button)return;const c=core.cycle(),transaction=c.transactions.find(t=>t.id===(button.dataset.delete||button.dataset.edit));if(!transaction?.pairId)return;e.preventDefault();e.stopImmediatePropagation();if(button.dataset.edit){alert('This purchase is linked to a savings withdrawal. Delete the pair and record it again to change it.');return}if(confirm('Delete both the expense and its linked savings withdrawal?')){c.transactions=c.transactions.filter(t=>t.pairId!==transaction.pairId);core.save();core.render()}},true);
+ update();
+}
 function renderAll(data,core){renderDashboard(data,core);renderGym(data,core);renderShopping(data,core);renderTasks(data,core);renderReport(data,core)}
 function renderDashboard(data,core){
- const c=core.cycle(),expenses=c.transactions.filter(t=>t.type==='expense').reduce((s,t)=>s+Number(t.amount||0),0),saved=c.transactions.filter(t=>t.type==='saving').reduce((s,t)=>s+Number(t.amount||0),0)-c.transactions.filter(t=>t.type==='withdrawal').reduce((s,t)=>s+Number(t.amount||0),0);
- const remaining=c.salary-expenses-saved,openShop=data.shopping.items.filter(x=>!x.purchased).length,openTasks=data.tasks.items.filter(x=>x.status!=='completed'),dueToday=openTasks.filter(x=>x.due===today()).length;
+ const c=core.cycle(),expenses=c.transactions.filter(t=>t.type==='expense').reduce((s,t)=>s+Number(t.amount||0),0),saved=OrionUtils.netSavings(c.transactions);
+ const remaining=OrionUtils.trackedCash(c.salary,c.transactions),openShop=data.shopping.items.filter(x=>!x.purchased).length,openTasks=data.tasks.items.filter(x=>x.status!=='completed'),dueToday=openTasks.filter(x=>x.due===today()).length;
  const weekStart=addDays(today(),-((new Date().getDay()+6)%7)),workouts=data.gym.sessions.filter(x=>x.completedAt>=weekStart).length;
  $('lifeSummary').innerHTML=[['Finance',euro(remaining),'cycle cash remaining'],['Gym',workouts,'workouts this week'],['Shopping',openShop,'items remaining'],['Tasks',dueToday,'due today']].map(([name,value,sub])=>`<div class="stat"><small>${name}</small><strong>${value}</strong><span class="life-meta">${sub}</span></div>`).join('');
+ renderCashReconciliation(c,remaining);
+}
+function renderCashReconciliation(c,tracked){
+ const check=c.reconciliation||{actualBalance:null,asOf:''},hasActual=check.actualBalance!==null&&check.actualBalance!==''&&Number.isFinite(Number(check.actualBalance)),actual=hasActual?Number(check.actualBalance):0,difference=hasActual?OrionUtils.cashDifference(tracked,actual):0,absolute=Math.abs(difference);let status='Enter the balance shown by your current account to find missing or incorrectly classified transactions.',tone='';
+ if(hasActual&&absolute<.01){status='Your tracked cash matches the actual current-account balance.';tone='good'}else if(hasActual&&difference>0){status=`Your actual balance is ${euro(absolute)} lower than tracked. Record missing expenses, cash withdrawals, fees, or a starting-balance adjustment.`;tone='bad'}else if(hasActual){status=`Your actual balance is ${euro(absolute)} higher than tracked. Check for missing income, refunds, or an opening balance.`}
+ $('cashReconciliation').innerHTML=`<div class="reconciliation-head"><div><h2>Current-account reconciliation</h2><p class="help">Tracked cash = salary and income − expenses − savings deposits + savings withdrawals.</p></div><div class="reconciliation-value"><small>Tracked cash</small><strong>${euro(tracked)}</strong></div></div><form id="cashReconciliationForm"><div class="grid2"><div class="field"><label>Actual current-account balance (€)</label><input id="actualCurrentBalance" type="number" step="0.01" value="${hasActual?actual:''}" placeholder="e.g. 445.00" required></div><div class="field"><label>Balance date</label><input id="actualBalanceDate" type="date" value="${esc(check.asOf||today())}" required></div></div><div class="flex"><button class="primary">Compare balance</button>${hasActual?'<button class="secondary" type="button" id="clearActualBalance">Clear comparison</button>':''}</div></form><div class="notice ${tone}">${status}${hasActual?` <b>Difference: ${difference>=0?'-':'+'}${euro(absolute)}</b>`:''}</div>`;
 }
 function setupGym(data,core){
  $('startWorkout').onclick=()=>{const day=prompt('Workout day — Monday: Chest & Triceps; Tuesday: Back & Biceps; Thursday: Legs, Hips & Arms; Saturday: Shoulders, Arms & Core','Monday');if(!['Monday','Tuesday','Thursday','Saturday'].includes(day))return;openWorkout(day,data,core)};

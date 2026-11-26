@@ -11,5 +11,8 @@
  }
  function safeCsvCell(value){let text=String(value??'');if(/^[=+\-@]/.test(text))text="'"+text;return '"'+text.replaceAll('"','""')+'"'}
  function netSavings(transactions){return transactions.reduce((sum,t)=>sum+(t.type==='saving'?Number(t.amount)||0:t.type==='withdrawal'?-(Number(t.amount)||0):0),0)}
- return {addDays,allocateTransaction,safeCsvCell,netSavings};
+ function roundMoney(value){return Math.round((Number(value)+Number.EPSILON)*100)/100}
+ function trackedCash(salary,transactions){return roundMoney((Number(salary)||0)+transactions.reduce((sum,t)=>sum+(t.type==='income'?Number(t.amount)||0:t.type==='expense'?-(Number(t.amount)||0):t.type==='saving'?-(Number(t.amount)||0):t.type==='withdrawal'?Number(t.amount)||0:0),0))}
+ function cashDifference(tracked,actual){return roundMoney(Number(tracked)-Number(actual))}
+ return {addDays,allocateTransaction,safeCsvCell,netSavings,trackedCash,cashDifference};
 });

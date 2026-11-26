@@ -27,3 +27,13 @@ test('finance controls are hidden outside finance modules', () => {
   assert.match(html, /id="financeTopbar"/);
   assert.match(html, /\['dashboard','transactions','weeks','goals','settings'\]\.includes\(name\)/);
 });
+
+test('cash reconciliation and withdraw-and-spend workflow are available', () => {
+  const app = fs.readFileSync(path.join(root, 'orion-life.js'), 'utf8');
+  assert.match(html, /value="withdraw_spend">Withdraw from savings and spend/);
+  assert.match(html, /id="withdrawSpendCategory"/);
+  assert.match(app, /Current-account reconciliation/);
+  assert.match(app, /actualCurrentBalance/);
+  assert.match(app, /pairId/);
+  assert.match(app, /OrionUtils\.trackedCash/);
+});
